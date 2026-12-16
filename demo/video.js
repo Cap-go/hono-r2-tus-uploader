@@ -48,7 +48,13 @@ async function fetchWithToken(url, token) {
     window.alert(`Download failed: ${response.status}`)
     return null
   }
-  return URL.createObjectURL(await response.blob())
+  // The body can still fail after a 200 (connection drop), so read it here too.
+  try {
+    return URL.createObjectURL(await response.blob())
+  } catch (error) {
+    window.alert(`Download failed: ${error}`)
+    return null
+  }
 }
 
 let stopRecording = null
@@ -90,6 +96,9 @@ function startUpload(file, endpoint) {
   }
 
   const sent = { token: null }
+  // Callbacks use the upload that owns them, never the page wide `upload`, which a
+  // newer upload may already have replaced, and only clean up page state they still own.
+  let current = null
   const options = {
     resume: false,
     endpoint,
@@ -104,14 +113,14 @@ function startUpload(file, endpoint) {
     onError(error) {
       if (error.originalRequest) {
         if (window.confirm(`Failed because: ${error}\nDo you want to retry?`)) {
-          upload.start()
+          current.start()
           return
         }
       } else {
         window.alert(`Failed because: ${error}`)
       }
 
-      reset()
+      if (upload === current) reset()
     },
     onProgress(bytesUploaded) {
       progressBox.textContent = `Uploaded ${bytesUploaded} bytes so far.`
@@ -141,7 +150,7 @@ function startUpload(file, endpoint) {
       // Playback and download need the Authorization header. The URL and the token
       // this upload sent are kept here, so a retry works after reset() and never
       // picks up a newer token from the form.
-      const uploadUrl = upload.url
+      const uploadUrl = current.url
       const uploadToken = sent.token
       const load = () => {
         retryBtn.hidden = true
@@ -161,11 +170,12 @@ function startUpload(file, endpoint) {
       load()
 
       uploadList.appendChild(listItem)
-      reset()
+      if (upload === current) reset()
     },
   }
 
-  upload = new tus.Upload(file, options)
+  current = new tus.Upload(file, options)
+  upload = current
   upload.start()
 }
 

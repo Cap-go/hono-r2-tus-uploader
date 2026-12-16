@@ -85,7 +85,13 @@ async function fetchWithToken(url, token) {
     window.alert(`Download failed: ${response.status}`)
     return null
   }
-  return URL.createObjectURL(await response.blob())
+  // The body can still fail after a 200 (connection drop), so read it here too.
+  try {
+    return URL.createObjectURL(await response.blob())
+  } catch (error) {
+    window.alert(`Download failed: ${error}`)
+    return null
+  }
 }
 
 function startUpload() {
@@ -115,6 +121,9 @@ function startUpload() {
   toggleBtn.textContent = 'pause upload'
 
   const sent = { token: null }
+  // Callbacks use the upload that owns them, never the page wide `upload`, which a
+  // newer upload may already have replaced, and only clean up page state they still own.
+  let current = null
   const options = {
     endpoint,
     chunkSize,
@@ -128,7 +137,7 @@ function startUpload() {
     onError(error) {
       if (error.originalRequest) {
         if (window.confirm(`Failed because: ${error}\nDo you want to retry?`)) {
-          upload.start()
+          current.start()
           uploadIsRunning = true
           return
         }
@@ -136,7 +145,7 @@ function startUpload() {
         window.alert(`Failed because: ${error}`)
       }
 
-      reset()
+      if (upload === current) reset()
     },
     onProgress(bytesUploaded, bytesTotal) {
       const percentage = ((bytesUploaded / bytesTotal) * 100).toFixed(2)
@@ -144,11 +153,11 @@ function startUpload() {
       console.log(bytesUploaded, bytesTotal, `${percentage}%`)
     },
     onSuccess() {
-      const uploadUrl = upload.url
+      const uploadUrl = current.url
       const uploadToken = sent.token
-      const fileName = upload.file.name
+      const fileName = current.file.name
       const anchor = document.createElement('a')
-      anchor.textContent = `Download ${fileName} (${upload.file.size} bytes)`
+      anchor.textContent = `Download ${fileName} (${current.file.size} bytes)`
       anchor.href = uploadUrl
       anchor.className = 'btn btn-success'
       // A plain link cannot send the Authorization header, so fetch the file with it.
@@ -164,11 +173,12 @@ function startUpload() {
       })
       uploadList.appendChild(anchor)
 
-      reset()
+      if (upload === current) reset()
     },
   }
 
-  upload = new tus.Upload(file, options)
+  current = new tus.Upload(file, options)
+  upload = current
   upload.findPreviousUploads().then((previousUploads) => {
     askToResumeUpload(previousUploads, upload)
 
