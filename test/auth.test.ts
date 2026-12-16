@@ -72,4 +72,15 @@ describe('worker auth', () => {
     expect(res.status).toBe(404)
     expect(calls).toEqual(['some/file.bin'])
   })
+
+  it('adds CORS headers to download responses, including 401', async () => {
+    const denied = await worker.fetch(new Request(url), { ATTACHMENT_BUCKET: {}, AUTH_TOKEN: 'secret' }, ctx)
+    expect(denied.status).toBe(401)
+    expect(denied.headers.get('access-control-allow-origin')).toBe('*')
+
+    const { bucket } = fakeBucket()
+    ;(globalThis as any).caches = { default: { match: async () => undefined, put: async () => {} } }
+    const missing = await worker.fetch(new Request(url, { headers: { Authorization: 'secret' } }), { ATTACHMENT_BUCKET: bucket, AUTH_TOKEN: 'secret' }, ctx)
+    expect(missing.headers.get('access-control-allow-origin')).toBe('*')
+  })
 })

@@ -19,13 +19,23 @@ app.options(`/files/${ATTACHMENT_PREFIX}`, optionsHandler)
 app.post(`/files/${ATTACHMENT_PREFIX}`, setKeyFromMetadata, uploadHandler)
 
 app.options(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, optionsHandler)
-app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, getHandler)
+app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, downloadCors, getHandler)
 app.patch(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, uploadHandler)
 
 app.all('*', (c) => {
   console.log('all upload_bundle', c.req.url)
   return c.json({ error: 'Not Found' }, 404)
 })
+
+// Browser clients (such as the demo) fetch downloads cross-origin with the Authorization
+// header, so every GET response, including cache hits and errors, must carry CORS headers.
+async function downloadCors(c: Context, next: Next) {
+  await next()
+  const headers = new Headers(c.res.headers)
+  headers.set('Access-Control-Allow-Origin', '*')
+  headers.set('Access-Control-Expose-Headers', EXPOSED_HEADERS)
+  c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers })
+}
 
 async function checkAppAccess(c: Context) {
   if (!isAuthorized(c.req.header('Authorization'), c.env?.AUTH_TOKEN)) {
