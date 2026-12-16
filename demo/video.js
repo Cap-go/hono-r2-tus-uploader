@@ -12,10 +12,16 @@ function isSafeEndpoint(value) {
 
 // Read the credential from the form for every request, including automatic retries,
 // and only attach it when that request goes to a safe target (the upload URL
-// returned by the server can differ from the endpoint).
-function addAuthorization(req) {
-  if (isSafeEndpoint(req.getURL())) {
-    req.setHeader('Authorization', document.querySelector('#auth-token').value)
+// returned by the server can differ from the endpoint). Each upload gets its own
+// hook, which records the token the request actually sent so the finished
+// upload downloads with that token and not whatever the form holds later.
+function createAuthorization(sent) {
+  return (req) => {
+    if (isSafeEndpoint(req.getURL())) {
+      const token = document.querySelector('#auth-token').value
+      req.setHeader('Authorization', token)
+      sent.token = token
+    }
   }
 }
 
@@ -27,7 +33,17 @@ async function fetchWithToken(url, token) {
     window.alert('Refusing to send the auth token to a non https, non localhost URL.')
     return null
   }
-  const response = await fetch(url, { headers: { Authorization: token } })
+  if (!token) {
+    window.alert('No auth token was sent with this upload, so it cannot be downloaded here.')
+    return null
+  }
+  let response
+  try {
+    response = await fetch(url, { headers: { Authorization: token } })
+  } catch (error) {
+    window.alert(`Download failed: ${error}`)
+    return null
+  }
   if (!response.ok) {
     window.alert(`Download failed: ${response.status}`)
     return null
@@ -73,10 +89,11 @@ function startUpload(file, endpoint) {
     chunkSize = Number.POSITIVE_INFINITY
   }
 
+  const sent = { token: null }
   const options = {
     resume: false,
     endpoint,
-    onBeforeRequest: addAuthorization,
+    onBeforeRequest: createAuthorization(sent),
     chunkSize,
     retryDelays: [0, 1000, 3000, 5000],
     uploadLengthDeferred: true,
@@ -115,12 +132,33 @@ function startUpload(file, endpoint) {
       anchor.className = 'btn btn-success'
       listItem.appendChild(anchor)
 
-      // Playback and download need the Authorization header, so load the file once with it.
-      fetchWithToken(upload.url, document.querySelector('#auth-token').value).then((blobUrl) => {
-        if (!blobUrl) return
-        video.src = blobUrl
-        anchor.href = blobUrl
+      const retryBtn = document.createElement('button')
+      retryBtn.textContent = 'Retry loading'
+      retryBtn.className = 'btn'
+      retryBtn.hidden = true
+      listItem.appendChild(retryBtn)
+
+      // Playback and download need the Authorization header. The URL and the token
+      // this upload sent are kept here, so a retry works after reset() and never
+      // picks up a newer token from the form.
+      const uploadUrl = upload.url
+      const uploadToken = sent.token
+      const load = () => {
+        retryBtn.hidden = true
+        fetchWithToken(uploadUrl, uploadToken).then((blobUrl) => {
+          if (!blobUrl) {
+            retryBtn.hidden = false
+            return
+          }
+          video.src = blobUrl
+          anchor.href = blobUrl
+        })
+      }
+      retryBtn.addEventListener('click', (event) => {
+        event.preventDefault()
+        load()
       })
+      load()
 
       uploadList.appendChild(listItem)
       reset()

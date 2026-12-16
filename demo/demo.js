@@ -49,10 +49,16 @@ function isSafeEndpoint(value) {
 
 // Read the credential from the form for every request, including automatic retries,
 // and only attach it when that request goes to a safe target (the upload URL
-// returned by the server can differ from the endpoint).
-function addAuthorization(req) {
-  if (isSafeEndpoint(req.getURL())) {
-    req.setHeader('Authorization', document.querySelector('#auth-token').value)
+// returned by the server can differ from the endpoint). Each upload gets its own
+// hook, which records the token the request actually sent so the finished
+// upload downloads with that token and not whatever the form holds later.
+function createAuthorization(sent) {
+  return (req) => {
+    if (isSafeEndpoint(req.getURL())) {
+      const token = document.querySelector('#auth-token').value
+      req.setHeader('Authorization', token)
+      sent.token = token
+    }
   }
 }
 
@@ -64,7 +70,17 @@ async function fetchWithToken(url, token) {
     window.alert('Refusing to send the auth token to a non https, non localhost URL.')
     return null
   }
-  const response = await fetch(url, { headers: { Authorization: token } })
+  if (!token) {
+    window.alert('No auth token was sent with this upload, so it cannot be downloaded here.')
+    return null
+  }
+  let response
+  try {
+    response = await fetch(url, { headers: { Authorization: token } })
+  } catch (error) {
+    window.alert(`Download failed: ${error}`)
+    return null
+  }
   if (!response.ok) {
     window.alert(`Download failed: ${response.status}`)
     return null
@@ -98,10 +114,11 @@ function startUpload() {
 
   toggleBtn.textContent = 'pause upload'
 
+  const sent = { token: null }
   const options = {
     endpoint,
     chunkSize,
-    onBeforeRequest: addAuthorization,
+    onBeforeRequest: createAuthorization(sent),
     retryDelays: [0, 1000, 3000, 5000],
     parallelUploads,
     metadata: {
@@ -128,7 +145,7 @@ function startUpload() {
     },
     onSuccess() {
       const uploadUrl = upload.url
-      const uploadToken = document.querySelector('#auth-token').value
+      const uploadToken = sent.token
       const fileName = upload.file.name
       const anchor = document.createElement('a')
       anchor.textContent = `Download ${fileName} (${upload.file.size} bytes)`
