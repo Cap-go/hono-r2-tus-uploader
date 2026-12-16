@@ -61,7 +61,7 @@ function startUpload() {
     endpoint,
     chunkSize,
     headers: {
-      Authorization: 'Basic dGVzdDp0ZXN0',
+      Authorization: document.querySelector('#auth-token').value,
     },
     retryDelays: [0, 1000, 3000, 5000],
     parallelUploads,

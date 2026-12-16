@@ -20,7 +20,7 @@ In order to deploy to cloudflare or use non-local dev mode, use the [`wrangler`]
 
 All routes (upload and download) require the `Authorization` header to match the `AUTH_TOKEN` secret. When `AUTH_TOKEN` is not set, every request is rejected.
 
-For local dev, create a `.dev.vars` file (git ignored) with `AUTH_TOKEN=<your local token>`.
+For local dev, create a `.dev.vars` file (git ignored) with `AUTH_TOKEN=<your local token>`, then paste the same value in the demo's "Auth token" field. The demo sends it as the `Authorization` header. Plain download links in the demo (anchor and video) cannot send that header, so they return 401.
 
 
 To run a dev server you can interact with over localhost with local wrangler
