@@ -93,7 +93,7 @@ recordBtn.addEventListener('click', (e) => {
   }
 })
 
-function startUpload(file, endpoint) {
+function startUpload(file, endpoint, stopOwnRecording) {
   if (!isSafeEndpoint(endpoint)) {
     window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
     return
@@ -128,6 +128,9 @@ function startUpload(file, endpoint) {
         window.alert(`Failed because: ${error}`)
       }
 
+      // The upload is over for good: release the camera of the recording that
+      // owns it. That only touches its own stream, never a newer recording.
+      if (stopOwnRecording) stopOwnRecording()
       if (upload === current) reset()
     },
     onProgress(bytesUploaded) {
@@ -235,15 +238,19 @@ function startStreamUpload() {
         },
       }
 
-      startUpload(readableRecorder, endpoint)
-
-      stopRecording = () => {
+      const stopThisRecording = () => {
         for (const t of stream.getTracks()) {
           t.stop()
         }
-        mr.stop()
-        stopRecording = null
+        if (mr.state !== 'inactive') mr.stop()
+        if (stopRecording === stopThisRecording) {
+          stopRecording = null
+          recordBtn.textContent = 'Start Recording'
+        }
       }
+      stopRecording = stopThisRecording
+
+      startUpload(readableRecorder, endpoint, stopThisRecording)
     })
     .catch(onError)
 }

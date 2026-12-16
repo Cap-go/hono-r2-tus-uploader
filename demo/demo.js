@@ -146,7 +146,8 @@ function startUpload() {
       if (error.originalRequest) {
         if (window.confirm(`Failed because: ${error}\nDo you want to retry?`)) {
           current.start()
-          uploadIsRunning = true
+          // Only the page's current upload drives the pause and resume button.
+          if (upload === current) uploadIsRunning = true
           return
         }
       } else {
