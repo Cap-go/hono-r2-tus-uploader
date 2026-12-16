@@ -50,6 +50,18 @@ Change the auth system, to implement your own current one works with a shared se
 bunx wrangler deploy -e <staging|production>
 ```
 
+## Migrating an existing deployment
+
+Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. Cloudflare refuses a secret with the same binding name while that variable exists, so the secret cannot be added before the variable is gone. For each environment:
+
+1. Deploy this version first. `wrangler.toml` no longer defines `AUTH_TOKEN`, so the deploy removes the plaintext variable. From that deploy until step 2 finishes, every upload request is rejected with 401, because the Worker fails closed without a token. Do it in a quiet window and run step 2 right after.
+2. Set the secret: `bunx wrangler secret put AUTH_TOKEN -e <staging|production>`. It applies without another deploy, and requests are accepted again.
+3. Check that `bunx wrangler secret list -e <staging|production>` shows `AUTH_TOKEN` and that the dashboard no longer lists it under Variables.
+
+If the old variable was also added by hand in the Cloudflare dashboard, delete it there before step 2.
+
+Clients keep sending the same `Authorization` value. Use a new value in step 2 if the old one was ever committed, then update the clients.
+
 # License
 
 Copyright 2024 Capgo, Digital shift OU

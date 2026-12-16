@@ -35,6 +35,16 @@ function askToResumeUpload(previousUploads, currentUpload) {
   }
 }
 
+// The upload keeps the headers it was created with, so refresh the credential
+// from the form before resuming or retrying (the value may have changed).
+function startWithCurrentToken() {
+  upload.options.headers = {
+    ...upload.options.headers,
+    Authorization: document.querySelector('#auth-token').value,
+  }
+  upload.start()
+}
+
 function startUpload() {
   const file = input.files[0]
   // Only continue if a file has actually been selected.
@@ -72,7 +82,7 @@ function startUpload() {
     onError(error) {
       if (error.originalRequest) {
         if (window.confirm(`Failed because: ${error}\nDo you want to retry?`)) {
-          upload.start()
+          startWithCurrentToken()
           uploadIsRunning = true
           return
         }
@@ -124,7 +134,7 @@ toggleBtn.addEventListener('click', (e) => {
       toggleBtn.textContent = 'resume upload'
       uploadIsRunning = false
     } else {
-      upload.start()
+      startWithCurrentToken()
       toggleBtn.textContent = 'pause upload'
       uploadIsRunning = true
     }
