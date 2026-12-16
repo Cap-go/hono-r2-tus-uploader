@@ -47,9 +47,29 @@ function isSafeEndpoint(value) {
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
-// Read the credential from the form for every request, including automatic retries.
+// Read the credential from the form for every request, including automatic retries,
+// and only attach it when that request goes to a safe target (the upload URL
+// returned by the server can differ from the endpoint).
 function addAuthorization(req) {
-  req.setHeader('Authorization', document.querySelector('#auth-token').value)
+  if (isSafeEndpoint(req.getURL())) {
+    req.setHeader('Authorization', document.querySelector('#auth-token').value)
+  }
+}
+
+// Fetch a protected file with the credential it was uploaded with and return a
+// blob URL, or null. Binding the token at upload time keeps an old entry from
+// sending a newer token (maybe for another Worker) to its original host.
+async function fetchWithToken(url, token) {
+  if (!isSafeEndpoint(url)) {
+    window.alert('Refusing to send the auth token to a non https, non localhost URL.')
+    return null
+  }
+  const response = await fetch(url, { headers: { Authorization: token } })
+  if (!response.ok) {
+    window.alert(`Download failed: ${response.status}`)
+    return null
+  }
+  return URL.createObjectURL(await response.blob())
 }
 
 function startUpload() {
@@ -108,6 +128,7 @@ function startUpload() {
     },
     onSuccess() {
       const uploadUrl = upload.url
+      const uploadToken = document.querySelector('#auth-token').value
       const fileName = upload.file.name
       const anchor = document.createElement('a')
       anchor.textContent = `Download ${fileName} (${upload.file.size} bytes)`
@@ -116,12 +137,8 @@ function startUpload() {
       // A plain link cannot send the Authorization header, so fetch the file with it.
       anchor.addEventListener('click', async (event) => {
         event.preventDefault()
-        const response = await fetch(uploadUrl, { headers: { Authorization: document.querySelector('#auth-token').value } })
-        if (!response.ok) {
-          window.alert(`Download failed: ${response.status}`)
-          return
-        }
-        const blobUrl = URL.createObjectURL(await response.blob())
+        const blobUrl = await fetchWithToken(uploadUrl, uploadToken)
+        if (!blobUrl) return
         const link = document.createElement('a')
         link.href = blobUrl
         link.download = fileName

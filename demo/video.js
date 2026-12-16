@@ -10,9 +10,29 @@ function isSafeEndpoint(value) {
   return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 }
 
-// Read the credential from the form for every request, including automatic retries.
+// Read the credential from the form for every request, including automatic retries,
+// and only attach it when that request goes to a safe target (the upload URL
+// returned by the server can differ from the endpoint).
 function addAuthorization(req) {
-  req.setHeader('Authorization', document.querySelector('#auth-token').value)
+  if (isSafeEndpoint(req.getURL())) {
+    req.setHeader('Authorization', document.querySelector('#auth-token').value)
+  }
+}
+
+// Fetch a protected file with the credential it was uploaded with and return a
+// blob URL, or null. Binding the token at upload time keeps an old entry from
+// sending a newer token (maybe for another Worker) to its original host.
+async function fetchWithToken(url, token) {
+  if (!isSafeEndpoint(url)) {
+    window.alert('Refusing to send the auth token to a non https, non localhost URL.')
+    return null
+  }
+  const response = await fetch(url, { headers: { Authorization: token } })
+  if (!response.ok) {
+    window.alert(`Download failed: ${response.status}`)
+    return null
+  }
+  return URL.createObjectURL(await response.blob())
 }
 
 let stopRecording = null
@@ -85,7 +105,6 @@ function startUpload(file) {
 
       const video = document.createElement('video')
       video.controls = true
-      video.src = upload.url
       listItem.appendChild(video)
 
       const lineBreak = document.createElement('br')
@@ -93,9 +112,16 @@ function startUpload(file) {
 
       const anchor = document.createElement('a')
       anchor.textContent = `Download ${options.metadata.filename}`
-      anchor.href = upload.url
+      anchor.download = options.metadata.filename
       anchor.className = 'btn btn-success'
       listItem.appendChild(anchor)
+
+      // Playback and download need the Authorization header, so load the file once with it.
+      fetchWithToken(upload.url, document.querySelector('#auth-token').value).then((blobUrl) => {
+        if (!blobUrl) return
+        video.src = blobUrl
+        anchor.href = blobUrl
+      })
 
       uploadList.appendChild(listItem)
       reset()
@@ -107,6 +133,12 @@ function startUpload(file) {
 }
 
 function startStreamUpload() {
+  // Check the endpoint before the camera starts, so a rejected setup never leaves it recording.
+  if (!isSafeEndpoint(endpointInput.value)) {
+    window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
+    recordBtn.textContent = 'Start Recording'
+    return
+  }
   navigator.mediaDevices
     .getUserMedia({ video: true })
     .then((stream) => {
