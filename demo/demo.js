@@ -35,14 +35,21 @@ function askToResumeUpload(previousUploads, currentUpload) {
   }
 }
 
-// The upload keeps the headers it was created with, so refresh the credential
-// from the form before resuming or retrying (the value may have changed).
-function startWithCurrentToken() {
-  upload.options.headers = {
-    ...upload.options.headers,
-    Authorization: document.querySelector('#auth-token').value,
+// Send the credential only over HTTPS, or to a loopback host for local dev.
+function isSafeEndpoint(value) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return false
   }
-  upload.start()
+  if (url.protocol === 'https:') return true
+  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+}
+
+// Read the credential from the form for every request, including automatic retries.
+function addAuthorization(req) {
+  req.setHeader('Authorization', document.querySelector('#auth-token').value)
 }
 
 function startUpload() {
@@ -55,6 +62,10 @@ function startUpload() {
   }
 
   const endpoint = endpointInput.value
+  if (!isSafeEndpoint(endpoint)) {
+    window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
+    return
+  }
   let chunkSize = Number.parseInt(chunkInput.value, 10)
   if (Number.isNaN(chunkSize)) {
     chunkSize = Number.POSITIVE_INFINITY
@@ -70,9 +81,7 @@ function startUpload() {
   const options = {
     endpoint,
     chunkSize,
-    headers: {
-      Authorization: document.querySelector('#auth-token').value,
-    },
+    onBeforeRequest: addAuthorization,
     retryDelays: [0, 1000, 3000, 5000],
     parallelUploads,
     metadata: {
@@ -82,7 +91,7 @@ function startUpload() {
     onError(error) {
       if (error.originalRequest) {
         if (window.confirm(`Failed because: ${error}\nDo you want to retry?`)) {
-          startWithCurrentToken()
+          upload.start()
           uploadIsRunning = true
           return
         }
@@ -98,10 +107,27 @@ function startUpload() {
       console.log(bytesUploaded, bytesTotal, `${percentage}%`)
     },
     onSuccess() {
+      const uploadUrl = upload.url
+      const fileName = upload.file.name
       const anchor = document.createElement('a')
-      anchor.textContent = `Download ${upload.file.name} (${upload.file.size} bytes)`
-      anchor.href = upload.url
+      anchor.textContent = `Download ${fileName} (${upload.file.size} bytes)`
+      anchor.href = uploadUrl
       anchor.className = 'btn btn-success'
+      // A plain link cannot send the Authorization header, so fetch the file with it.
+      anchor.addEventListener('click', async (event) => {
+        event.preventDefault()
+        const response = await fetch(uploadUrl, { headers: { Authorization: document.querySelector('#auth-token').value } })
+        if (!response.ok) {
+          window.alert(`Download failed: ${response.status}`)
+          return
+        }
+        const blobUrl = URL.createObjectURL(await response.blob())
+        const link = document.createElement('a')
+        link.href = blobUrl
+        link.download = fileName
+        link.click()
+        URL.revokeObjectURL(blobUrl)
+      })
       uploadList.appendChild(anchor)
 
       reset()
@@ -134,7 +160,7 @@ toggleBtn.addEventListener('click', (e) => {
       toggleBtn.textContent = 'resume upload'
       uploadIsRunning = false
     } else {
-      startWithCurrentToken()
+      upload.start()
       toggleBtn.textContent = 'pause upload'
       uploadIsRunning = true
     }

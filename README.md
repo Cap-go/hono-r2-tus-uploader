@@ -20,7 +20,7 @@ In order to deploy to cloudflare or use non-local dev mode, use the [`wrangler`]
 
 All routes (upload and download) require the `Authorization` header to match the `AUTH_TOKEN` secret. When `AUTH_TOKEN` is not set, every request is rejected.
 
-For local dev, create a `.dev.vars` file (git ignored) with `AUTH_TOKEN=<your local token>`, then paste the same value in the demo's "Auth token" field. The demo sends it as the `Authorization` header. Plain download links in the demo (anchor and video) cannot send that header, so they return 401.
+For local dev, create a `.dev.vars` file (git ignored) with `AUTH_TOKEN=<your local token>`, then paste the same value in the demo's "Auth token" field. The demo sends it as the `Authorization` header. The demo refuses endpoints that are neither https nor localhost, and its download button fetches the file with the header. The camera stream demo has the same token field. Plain links and video tags cannot send the header, so they return 401.
 
 
 To run a dev server you can interact with over localhost with local wrangler
@@ -60,7 +60,15 @@ Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. Cloudfla
 
 If the old variable was also added by hand in the Cloudflare dashboard, delete it there before step 2.
 
+Before the cutover, finish or drain uploads that are close to their expiry. A paused upload whose final attempt lands between steps 1 and 2 is rejected, and if its expiry passes before the secret is set, its saved offset is cleaned up and that client must restart the upload.
+
 Clients keep sending the same `Authorization` value. Use a new value in step 2 if the old one was ever committed, then update the clients.
+
+## Access model and client compatibility
+
+There is one shared token for every route. Anyone who holds it can upload, resume and download for any attachment key, so do not hand it to download only consumers. If you need separate read and write access, put a second check (for example a different token for GET) in front of the Worker.
+
+Download requests need the `Authorization` header as well. Clients that cannot send custom headers on downloads (plain links, video tags, and any updater download that only takes a URL, such as the ZIP and manifest downloads of CapacitorUpdater) will get 401 after this change. Check how your clients fetch files before you deploy, and add header support or a signed URL layer in front of the Worker first. This repository does not provide signed URLs.
 
 # License
 

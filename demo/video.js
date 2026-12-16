@@ -1,3 +1,20 @@
+// Send the credential only over HTTPS, or to a loopback host for local dev.
+function isSafeEndpoint(value) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    return false
+  }
+  if (url.protocol === 'https:') return true
+  return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+}
+
+// Read the credential from the form for every request, including automatic retries.
+function addAuthorization(req) {
+  req.setHeader('Authorization', document.querySelector('#auth-token').value)
+}
+
 let stopRecording = null
 let upload = null
 const recordBtn = document.querySelector('#record-btn')
@@ -28,6 +45,10 @@ recordBtn.addEventListener('click', (e) => {
 
 function startUpload(file) {
   const endpoint = endpointInput.value
+  if (!isSafeEndpoint(endpoint)) {
+    window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
+    return
+  }
   let chunkSize = Number.parseInt(chunkInput.value, 10)
   if (Number.isNaN(chunkSize)) {
     chunkSize = Number.POSITIVE_INFINITY
@@ -36,6 +57,7 @@ function startUpload(file) {
   const options = {
     resume: false,
     endpoint,
+    onBeforeRequest: addAuthorization,
     chunkSize,
     retryDelays: [0, 1000, 3000, 5000],
     uploadLengthDeferred: true,
