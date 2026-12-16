@@ -15,8 +15,16 @@ function isSafeEndpoint(value) {
 // returned by the server can differ from the endpoint). Each upload gets its own
 // hook, which records the token the request actually sent so the finished
 // upload downloads with that token and not whatever the form holds later.
-function createAuthorization(sent) {
+//
+// The hook is also bound to the endpoint the upload started with: if the form
+// now points at another endpoint, the request is stopped before any header is
+// set, so a token typed for the new Worker never reaches the old one. Changing
+// only the token for the same endpoint still takes effect on the next request.
+function createAuthorization(sent, endpoint) {
   return (req) => {
+    if (endpointInput.value !== endpoint) {
+      throw new Error('The endpoint changed while this upload was running. Start a new upload for the new endpoint.')
+    }
     if (isSafeEndpoint(req.getURL())) {
       const token = document.querySelector('#auth-token').value
       req.setHeader('Authorization', token)
@@ -102,7 +110,7 @@ function startUpload(file, endpoint) {
   const options = {
     resume: false,
     endpoint,
-    onBeforeRequest: createAuthorization(sent),
+    onBeforeRequest: createAuthorization(sent, endpoint),
     chunkSize,
     retryDelays: [0, 1000, 3000, 5000],
     uploadLengthDeferred: true,
