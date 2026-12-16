@@ -18,7 +18,9 @@ In order to deploy to cloudflare or use non-local dev mode, use the [`wrangler`]
 
 # Testing
 
-The server work without authentification, but a empty middleware is provided to help you set it up.
+All routes (upload and download) require the `Authorization` header to match the `AUTH_TOKEN` secret. When `AUTH_TOKEN` is not set, every request is rejected.
+
+For local dev, create a `.dev.vars` file (git ignored) with `AUTH_TOKEN=<your local token>`.
 
 
 To run a dev server you can interact with over localhost with local wrangler
@@ -41,7 +43,8 @@ Change the auth system, to implement your own current one works with a shared se
 ## One time setup
 1. Create an R2 bucket and update the binding in `wrangler.toml`
 2. Change the auth system to your needs
-3. Deploy with wrangler
+3. Set the shared secret: `bunx wrangler secret put AUTH_TOKEN`
+4. Deploy with wrangler
 
 ```
 bunx wrangler deploy -e <staging|production>

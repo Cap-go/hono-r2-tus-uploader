@@ -5,6 +5,7 @@ import { parseUploadMetadata } from './tus/parse.ts'
 import { buildForwardUploadUrl, fetchUploadHandlerWithRetry } from './tus/doForward.ts'
 import { DEFAULT_RETRY_PARAMS, RetryBucket } from './tus/retry.ts'
 import { MAX_UPLOAD_LENGTH_BYTES, TUS_VERSION, X_CHECKSUM_SHA256 } from './tus/uploadHandler.ts'
+import { isAuthorized } from './tus/auth.ts'
 import { ALLOWED_HEADERS, ALLOWED_METHODS, EXPOSED_HEADERS, isSafeAttachmentKey, toBase64 } from './tus/util.ts'
 import type { R2Bucket, R2Object, R2Range, DurableObjectNamespace } from '@cloudflare/workers-types'
 
@@ -27,11 +28,14 @@ app.all('*', (c) => {
 })
 
 async function checkAppAccess(c: Context) {
-  const authHeader = c.req.header('Authorization');
-  if (authHeader !== c.env.AUTH_TOKEN) {
-    throw new Error('Unauthorized');
+  if (!isAuthorized(c.req.header('Authorization'), c.env?.AUTH_TOKEN)) {
+    throw new Error('Unauthorized')
   }
+}
 
+function accessErrorResponse(c: Context, error: unknown): Response {
+  const message = (error as any)?.message || 'Unknown error'
+  return c.json({ error: message }, message === 'Unauthorized' ? 401 : 400)
 }
 
 function validateRequestId(requestId: string) {
@@ -48,15 +52,14 @@ async function getHandler(c: Context): Promise<Response> {
   }
 
   const requestId = c.get('fileId')
-  // TODO: check if the user is authorized to access this file for the demo purpose it's disabled
-  // try {
-  //   validateRequestId(requestId)
-  //   await checkAppAccess(c)
-  // }
-  // catch (error) {
-  //   console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
-  //   return c.json({ error: (error as any)?.message || 'Unknown error' }, 400)
-  // }
+  try {
+    validateRequestId(requestId)
+    await checkAppAccess(c)
+  }
+  catch (error) {
+    console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
+    return accessErrorResponse(c, error)
+  }
 
   const bucket: R2Bucket = c.env.ATTACHMENT_BUCKET
 
@@ -156,7 +159,7 @@ async function uploadHandler(c: Context): Promise<Response> {
   }
   catch (error) {
     console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
-    return c.json({ error: (error as any)?.message || 'Unknown error' }, 400)
+    return accessErrorResponse(c, error)
   }
   // make requestId  safe
   console.log('upload_bundle req', 'uploadHandler', requestId, c.req.method, c.req.url)
