@@ -64,11 +64,21 @@ Before the cutover, finish or drain uploads that are close to their expiry. A pa
 
 Clients keep sending the same `Authorization` value. Use a new value in step 2 if the old one was ever committed, then update the clients.
 
+## Rollback
+
+This version is the read auth gate for files in the R2 bucket. Older versions of this Worker serve GET downloads to anyone who knows the URL, so rolling back to one of them on the same `attachments` bucket makes every stored file readable again without a token.
+
+- Do not roll back to a version older than this one on the same bucket. To undo a later change, roll back only to a version that still has this auth check (for example with `bunx wrangler rollback <version-id>` to a version deployed from this branch or later).
+- If an older handler must run, point it at a different bucket, or keep another read check in front of it (for example Cloudflare Access or a WAF rule that requires the header) before it receives traffic.
+- A rollback does not remove the `AUTH_TOKEN` secret; leave it in place so a later redeploy of this version works at once.
+
 ## Access model and client compatibility
 
 There is one shared token for every route. Anyone who holds it can upload, resume and download for any attachment key, so do not hand it to download only consumers. If you need separate read and write access, put a second check (for example a different token for GET) in front of the Worker.
 
 Download requests need the `Authorization` header as well. Clients that cannot send custom headers on downloads (plain links, video tags, and any updater download that only takes a URL, such as the ZIP and manifest downloads of CapacitorUpdater) will get 401 after this change. Check how your clients fetch files before you deploy, and add header support or a signed URL layer in front of the Worker first. This repository does not provide signed URLs.
+
+Known consumers, checked on 2026-12-16: a search of every repository in the Cap-go GitHub organization (`gh search code --owner Cap-go` for `hono-r2-tus-uploader`, `tus-uploader`, `workers.dev/upload`, `ATTACHMENT_UPLOAD_HANDLER` and `AttachmentUploadHandler`) found no Capgo app, console, CLI or CapacitorUpdater code that downloads from this Worker. This Worker has no custom route, so it only answers on its `workers.dev` host. Capgo production uploads and CapacitorUpdater downloads go through the files Worker in `Cap-go/capgo.app` (`cloudflare_workers/files`), which has its own copy of the upload handler and its own auth, not through this Worker. The only hits for this repository's name are this repository and internal notes. The search covers code in GitHub only; it does not see clients outside the organization, so check the Worker's request logs for GET traffic before the cutover.
 
 # License
 
