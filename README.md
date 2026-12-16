@@ -43,7 +43,7 @@ Change the auth system, to implement your own current one works with a shared se
 ## One time setup
 1. Create an R2 bucket and update the binding in `wrangler.toml`
 2. Change the auth system to your needs
-3. Set the shared secret: `bunx wrangler secret put AUTH_TOKEN`
+3. Set the shared secret for each environment you deploy: `bunx wrangler secret put AUTH_TOKEN -e <staging|production>` (drop `-e` if you deploy without environments)
 4. Deploy with wrangler
 
 ```
