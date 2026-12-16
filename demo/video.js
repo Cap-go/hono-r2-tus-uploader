@@ -63,8 +63,7 @@ recordBtn.addEventListener('click', (e) => {
   }
 })
 
-function startUpload(file) {
-  const endpoint = endpointInput.value
+function startUpload(file, endpoint) {
   if (!isSafeEndpoint(endpoint)) {
     window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
     return
@@ -134,7 +133,9 @@ function startUpload(file) {
 
 function startStreamUpload() {
   // Check the endpoint before the camera starts, so a rejected setup never leaves it recording.
-  if (!isSafeEndpoint(endpointInput.value)) {
+  // The checked value is captured here so an edit while the camera prompt is open cannot change it.
+  const endpoint = endpointInput.value
+  if (!isSafeEndpoint(endpoint)) {
     window.alert('Use an https endpoint (or http on localhost) so the auth token is not sent in clear text.')
     recordBtn.textContent = 'Start Recording'
     return
@@ -178,7 +179,7 @@ function startStreamUpload() {
         },
       }
 
-      startUpload(readableRecorder)
+      startUpload(readableRecorder, endpoint)
 
       stopRecording = () => {
         for (const t of stream.getTracks()) {
