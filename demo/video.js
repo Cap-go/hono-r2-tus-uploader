@@ -1,3 +1,12 @@
+// True when both URLs have the same scheme, host and port.
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin
+  } catch {
+    return false
+  }
+}
+
 // Send the credential only over HTTPS, or to a loopback host for local dev.
 function isSafeEndpoint(value) {
   let url
@@ -25,7 +34,9 @@ function createAuthorization(sent, endpoint) {
     if (endpointInput.value !== endpoint) {
       throw new Error('The endpoint changed while this upload was running. Start a new upload for the new endpoint.')
     }
-    if (isSafeEndpoint(req.getURL())) {
+    // Only the endpoint this upload started with ever receives its token, so a
+    // saved or server provided URL for another host cannot collect it.
+    if (isSafeEndpoint(req.getURL()) && sameOrigin(req.getURL(), endpoint)) {
       const token = document.querySelector('#auth-token').value
       req.setHeader('Authorization', token)
       sent.token = token
@@ -36,8 +47,8 @@ function createAuthorization(sent, endpoint) {
 // Fetch a protected file with the credential it was uploaded with and return a
 // blob URL, or null. Binding the token at upload time keeps an old entry from
 // sending a newer token (maybe for another Worker) to its original host.
-async function fetchWithToken(url, token) {
-  if (!isSafeEndpoint(url)) {
+async function fetchWithToken(url, token, endpoint) {
+  if (!isSafeEndpoint(url) || !sameOrigin(url, endpoint)) {
     window.alert('Refusing to send the auth token to a non https, non localhost URL.')
     return null
   }
@@ -165,7 +176,7 @@ function startUpload(file, endpoint, stopOwnRecording) {
       const uploadToken = sent.token
       const load = () => {
         retryBtn.hidden = true
-        fetchWithToken(uploadUrl, uploadToken).then((blobUrl) => {
+        fetchWithToken(uploadUrl, uploadToken, endpoint).then((blobUrl) => {
           if (!blobUrl) {
             retryBtn.hidden = false
             return

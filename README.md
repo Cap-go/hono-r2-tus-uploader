@@ -43,24 +43,24 @@ Change the auth system, to implement your own current one works with a shared se
 ## One time setup
 1. Create an R2 bucket and update the binding in `wrangler.toml`
 2. Change the auth system to your needs
-3. Set the shared secret for each environment you deploy: `bunx wrangler secret put AUTH_TOKEN -e <staging|production>` (drop `-e` if you deploy without environments)
+3. Set the shared secret: `bunx wrangler secret put AUTH_TOKEN`
 4. Deploy with wrangler
 
 ```
-bunx wrangler deploy -e <staging|production>
+bunx wrangler deploy
 ```
 
 ## Migrating an existing deployment
 
-Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. Cloudflare refuses a secret with the same binding name while that variable exists, so the secret cannot be added before the variable is gone. For each environment:
+Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. Cloudflare refuses a secret with the same binding name while that variable exists, so the secret cannot be added before the variable is gone. 
 
 1. Deploy this version first. `wrangler.toml` no longer defines `AUTH_TOKEN`, so the deploy removes the plaintext variable. From that deploy until step 2 finishes, every upload request is rejected with 401, because the Worker fails closed without a token. Do it in a quiet window and run step 2 right after.
-2. Set the secret: `bunx wrangler secret put AUTH_TOKEN -e <staging|production>`. It applies without another deploy, and requests are accepted again.
-3. Check that `bunx wrangler secret list -e <staging|production>` shows `AUTH_TOKEN` and that the dashboard no longer lists it under Variables.
+2. Set the secret: `bunx wrangler secret put AUTH_TOKEN`. It applies without another deploy, and requests are accepted again.
+3. Check that `bunx wrangler secret list` shows `AUTH_TOKEN` and that the dashboard no longer lists it under Variables.
 
 If the old variable was also added by hand in the Cloudflare dashboard, delete it there before step 2.
 
-Before the cutover, finish or drain uploads that are close to their expiry. A paused upload whose final attempt lands between steps 1 and 2 is rejected, and if its expiry passes before the secret is set, its saved offset is cleaned up and that client must restart the upload.
+The cutover pauses authorized writes at the Worker but not the Durable Object expiry clock, and nothing here enforces a drain or bounds the interruption: an upload whose saved state expires during the 401 window is cleaned up and its client must restart it, and setting the secret afterwards cannot bring it back. Before the cutover, finish or drain uploads that are close to their expiry. A paused upload whose final attempt lands between steps 1 and 2 is rejected, and if its expiry passes before the secret is set, its saved offset is cleaned up and that client must restart the upload.
 
 Clients keep sending the same `Authorization` value. Use a new value in step 2 if the old one was ever committed, then update the clients.
 
@@ -69,7 +69,7 @@ Clients keep sending the same `Authorization` value. Use a new value in step 2 i
 This version is the read auth gate for files in the R2 bucket. Older versions of this Worker serve GET downloads to anyone who knows the URL, so rolling back to one of them on the same `attachments` bucket makes every stored file readable again without a token.
 
 - Do not roll back to a version older than this one on the same bucket. To undo a later change, roll back only to a version that still has this auth check (for example with `bunx wrangler rollback <version-id>` to a version deployed from this branch or later).
-- If an older handler must run, point it at a different bucket, or keep another read check in front of it (for example Cloudflare Access or a WAF rule that requires the header) before it receives traffic.
+- If an older handler must run, run it as a separate deployment (its own Worker name and its own Durable Object namespace, so it has isolated upload state) on a different bucket, or keep another read check in front of it (for example Cloudflare Access or a WAF rule that requires the header) before it receives traffic. Do not only rebind the R2 bucket of this Worker while keeping its Durable Object namespace: saved upload offsets would point at bytes that are missing from the new bucket, the next PATCH would miss them, and the handler would clear the saved state, which switching the bucket back does not restore. If the bucket under an existing namespace must change, drain uploads first (let them finish, or have clients restart them).
 - A rollback does not remove the `AUTH_TOKEN` secret; leave it in place so a later redeploy of this version works at once.
 
 ## Access model and client compatibility

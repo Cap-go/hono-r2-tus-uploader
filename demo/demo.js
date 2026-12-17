@@ -17,7 +17,10 @@ function reset() {
   uploadIsRunning = false
 }
 
-function askToResumeUpload(previousUploads, currentUpload) {
+function askToResumeUpload(allPreviousUploads, currentUpload, endpoint) {
+  // Only saved uploads on this upload's own endpoint can be resumed, so a saved URL
+  // for another Worker never receives this upload's token.
+  const previousUploads = allPreviousUploads.filter((previousUpload) => sameOrigin(previousUpload.uploadUrl, endpoint))
   if (previousUploads.length === 0) return
 
   let text = 'You tried to upload this file previously at these times:\n\n'
@@ -32,6 +35,15 @@ function askToResumeUpload(previousUploads, currentUpload) {
 
   if (!Number.isNaN(index) && previousUploads[index]) {
     currentUpload.resumeFromPreviousUpload(previousUploads[index])
+  }
+}
+
+// True when both URLs have the same scheme, host and port.
+function sameOrigin(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin
+  } catch {
+    return false
   }
 }
 
@@ -62,7 +74,9 @@ function createAuthorization(sent, endpoint) {
     if (endpointInput.value !== endpoint) {
       throw new Error('The endpoint changed while this upload was running. Start a new upload for the new endpoint.')
     }
-    if (isSafeEndpoint(req.getURL())) {
+    // Only the endpoint this upload started with ever receives its token, so a
+    // saved or server provided URL for another host cannot collect it.
+    if (isSafeEndpoint(req.getURL()) && sameOrigin(req.getURL(), endpoint)) {
       const token = document.querySelector('#auth-token').value
       req.setHeader('Authorization', token)
       sent.token = token
@@ -73,8 +87,8 @@ function createAuthorization(sent, endpoint) {
 // Fetch a protected file with the credential it was uploaded with and return a
 // blob URL, or null. Binding the token at upload time keeps an old entry from
 // sending a newer token (maybe for another Worker) to its original host.
-async function fetchWithToken(url, token) {
-  if (!isSafeEndpoint(url)) {
+async function fetchWithToken(url, token, endpoint) {
+  if (!isSafeEndpoint(url) || !sameOrigin(url, endpoint)) {
     window.alert('Refusing to send the auth token to a non https, non localhost URL.')
     return null
   }
@@ -172,7 +186,7 @@ function startUpload() {
       // A plain link cannot send the Authorization header, so fetch the file with it.
       anchor.addEventListener('click', async (event) => {
         event.preventDefault()
-        const blobUrl = await fetchWithToken(uploadUrl, uploadToken)
+        const blobUrl = await fetchWithToken(uploadUrl, uploadToken, endpoint)
         if (!blobUrl) return
         const link = document.createElement('a')
         link.href = blobUrl
@@ -188,10 +202,14 @@ function startUpload() {
 
   current = new tus.Upload(file, options)
   upload = current
-  upload.findPreviousUploads().then((previousUploads) => {
-    askToResumeUpload(previousUploads, upload)
+  // The lookup belongs to the upload that started it. If another file was chosen
+  // meanwhile, this one is dropped instead of being resumed or started.
+  current.findPreviousUploads().then((previousUploads) => {
+    if (upload !== current) return
+    askToResumeUpload(previousUploads, current, endpoint)
+    if (upload !== current) return
 
-    upload.start()
+    current.start()
     uploadIsRunning = true
   })
 }
