@@ -77,6 +77,13 @@ async function fetchWithToken(url, token, endpoint) {
 }
 
 let stopRecording = null
+// Blob URLs of finished recordings that are still shown, released on discard or
+// when the page goes away.
+const liveBlobUrls = new Set()
+window.addEventListener('pagehide', () => {
+  for (const url of liveBlobUrls) URL.revokeObjectURL(url)
+  liveBlobUrls.clear()
+})
 let upload = null
 const recordBtn = document.querySelector('#record-btn')
 const alertBox = document.querySelector('#support-alert')
@@ -169,6 +176,16 @@ function startUpload(file, endpoint, stopOwnRecording) {
       retryBtn.hidden = true
       listItem.appendChild(retryBtn)
 
+      const discardBtn = document.createElement('button')
+      discardBtn.textContent = 'Discard'
+      discardBtn.className = 'btn'
+      listItem.appendChild(discardBtn)
+
+      // The blob URL stays valid while the entry can still play or download it,
+      // and is revoked once the entry is discarded.
+      let entryBlobUrl = null
+      let discarded = false
+
       // Playback and download need the Authorization header. The URL and the token
       // this upload sent are kept here, so a retry works after reset() and never
       // picks up a newer token from the form.
@@ -181,10 +198,30 @@ function startUpload(file, endpoint, stopOwnRecording) {
             retryBtn.hidden = false
             return
           }
+          if (discarded) {
+            URL.revokeObjectURL(blobUrl)
+            return
+          }
+          entryBlobUrl = blobUrl
+          liveBlobUrls.add(blobUrl)
           video.src = blobUrl
           anchor.href = blobUrl
         })
       }
+      discardBtn.addEventListener('click', (event) => {
+        event.preventDefault()
+        discarded = true
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+        anchor.removeAttribute('href')
+        listItem.remove()
+        if (entryBlobUrl) {
+          URL.revokeObjectURL(entryBlobUrl)
+          liveBlobUrls.delete(entryBlobUrl)
+          entryBlobUrl = null
+        }
+      })
       retryBtn.addEventListener('click', (event) => {
         event.preventDefault()
         load()
