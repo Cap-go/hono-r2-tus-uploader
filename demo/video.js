@@ -78,9 +78,11 @@ async function fetchWithToken(url, token, endpoint) {
 
 let stopRecording = null
 // Blob URLs of finished recordings that are still shown, released on discard or
-// when the page goes away.
+// when the page is unloaded for good.
 const liveBlobUrls = new Set()
-window.addEventListener('pagehide', () => {
+window.addEventListener('pagehide', (event) => {
+  // A page kept in the back-forward cache comes back as it was, so its URLs must stay valid.
+  if (event.persisted) return
   for (const url of liveBlobUrls) URL.revokeObjectURL(url)
   liveBlobUrls.clear()
 })

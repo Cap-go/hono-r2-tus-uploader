@@ -90,7 +90,9 @@ This Worker has no `[env]` sections, so it has one environment. If you add envir
 ```sh
 W=https://hono-r2-tus-uploader.<your-subdomain>.workers.dev
 T='<new AUTH_TOKEN value>'
-META="filename $(printf merge-check.txt | base64)"
+# fresh key under a reserved probe prefix, so the check never overwrites a real attachment
+KEY="cutover-check/$(openssl rand -hex 8).txt"
+META="filename $(printf %s "$KEY" | base64)"
 # create without the token: expect 401
 curl -s -o /dev/null -w '%{http_code}\n' -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META"
 # create with the token: expect 201, keep the Location
@@ -98,10 +100,12 @@ LOC=$(curl -s -D - -o /dev/null -X POST "$W/files/attachments" -H "Authorization
 # finish the upload: expect 204
 curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "$LOC" -H "Authorization: $T" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary hello
 # download without the token: expect 401, with the token: expect 200
-curl -s -o /dev/null -w '%{http_code}\n' "$W/files/attachments/merge-check.txt"
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: $T" "$W/files/attachments/merge-check.txt"
+curl -s -o /dev/null -w '%{http_code}\n' "$W/files/attachments/$KEY"
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: $T" "$W/files/attachments/$KEY"
 # the old public value must be rejected: expect 401
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Basic dGVzdDp0ZXN0' "$W/files/attachments/merge-check.txt"
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Basic dGVzdDp0ZXN0' "$W/files/attachments/$KEY"
+# remove the probe object
+bunx wrangler r2 object delete "attachments/$KEY" --remote
 ```
 
 The cutover does not pause the Durable Object expiry clock. An upload that a client cannot finish (for example a client still on the old token) is cleaned up when its saved state expires, and that client must restart it.
