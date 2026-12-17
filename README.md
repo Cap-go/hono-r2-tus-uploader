@@ -35,6 +35,8 @@ bun run start:demo
 
 # Deploying
 
+Deploy on push from `main` does not work today. The deploy job in `.github/workflows/deploy.yml` passes `secrets.CF_API_TOKEN` and `secrets.CF_ACCOUNT_ID`, and neither is set for this repository; the organization provides `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` instead. Until the workflow or the secret names are fixed, deploy by hand with wrangler (`bunx wrangler deploy`) after setting the secret first.
+
 ## Notes
 
 Change the auth system, to implement your own current one works with a shared secret, that is used in tus-server and tus-resumable-upload-js
@@ -43,26 +45,66 @@ Change the auth system, to implement your own current one works with a shared se
 ## One time setup
 1. Create an R2 bucket and update the binding in `wrangler.toml`
 2. Change the auth system to your needs
-3. Set the shared secret: `bunx wrangler secret put AUTH_TOKEN`
+3. Generate a fresh token (see Token rotation below) and set it first: `bunx wrangler secret put AUTH_TOKEN`
 4. Deploy with wrangler
 
 ```
 bunx wrangler deploy
 ```
 
+5. Run the checks in step 6 of the secret-first order below.
+
 ## Migrating an existing deployment
 
-Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. Cloudflare refuses a secret with the same binding name while that variable exists, so the secret cannot be added before the variable is gone. 
+Older versions set `AUTH_TOKEN` as a plaintext variable under `[vars]`. This version reads it only as a secret.
 
-1. Deploy this version first. `wrangler.toml` no longer defines `AUTH_TOKEN`, so the deploy removes the plaintext variable. From that deploy until step 2 finishes, every upload request is rejected with 401, because the Worker fails closed without a token. Do it in a quiet window and run step 2 right after.
-2. Set the secret: `bunx wrangler secret put AUTH_TOKEN`. It applies without another deploy, and requests are accepted again.
-3. Check that `bunx wrangler secret list` shows `AUTH_TOKEN` and that the dashboard no longer lists it under Variables.
+### Token rotation (required)
 
-If the old variable was also added by hand in the Cloudflare dashboard, delete it there before step 2.
+Older versions committed `AUTH_TOKEN = "Basic dGVzdDp0ZXN0"` (HTTP Basic for `test:test`) in `wrangler.toml`, so that value is public in the git history. Do not reuse it. Generate a fresh, strong random token and use it as the secret:
 
-The cutover pauses authorized writes at the Worker but not the Durable Object expiry clock, and nothing here enforces a drain or bounds the interruption: an upload whose saved state expires during the 401 window is cleaned up and its client must restart it, and setting the secret afterwards cannot bring it back. Before the cutover, finish or drain uploads that are close to their expiry. A paused upload whose final attempt lands between steps 1 and 2 is rejected, and if its expiry passes before the secret is set, its saved offset is cleaned up and that client must restart the upload.
+```sh
+echo "Bearer $(openssl rand -hex 32)"
+```
 
-Clients keep sending the same `Authorization` value. Use a new value in step 2 if the old one was ever committed, then update the clients.
+Clients must send that exact value as the `Authorization` header. A client still on `test:test` gets 401 once the new value is set, so update the clients at the same time.
+
+### Secret-first order
+
+Set the secret first, then deploy. Never deploy first and set the secret afterwards: from that deploy until the secret exists, every request gets 401, and uploads whose saved state expires in that gap are lost.
+
+This Worker has no `[env]` sections, so it has one environment. If you add environments, repeat steps 2 to 4 for each one (`--env <name>`).
+
+1. Before the cutover:
+   - Check the Worker's request logs for GET callers that send no `Authorization` header. They will get 401 after this change (see "Access model and client compatibility").
+   - Finish or drain uploads that are close to their expiry.
+2. Generate a fresh token (see Token rotation).
+3. Set the secret before deploying this version:
+   - New Worker, or no plaintext `AUTH_TOKEN` variable: run `bunx wrangler secret put AUTH_TOKEN`.
+   - Existing Worker that still has the plaintext variable from `[vars]`: Cloudflare refuses a secret with the same binding name, so `wrangler secret put` fails until the variable is gone. Instead, in the dashboard (Workers, `hono-r2-tus-uploader`, Settings, Variables and Secrets), edit `AUTH_TOKEN`, change its type to Secret, enter the new value and deploy. The running version reads the same binding, so it keeps working with the new value.
+   - If the variable was also added by hand in the dashboard, convert that entry the same way.
+   - If you cannot do this step, do not deploy.
+4. Check: `bunx wrangler secret list` shows `AUTH_TOKEN`, and the dashboard no longer lists it as a plaintext variable.
+5. Deploy this version: `bunx wrangler deploy`. Secrets survive deploys, so there is no 401 window for clients that hold the new token.
+6. Verify:
+
+```sh
+W=https://hono-r2-tus-uploader.<your-subdomain>.workers.dev
+T='<new AUTH_TOKEN value>'
+META="filename $(printf merge-check.txt | base64)"
+# create without the token: expect 401
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META"
+# create with the token: expect 201, keep the Location
+LOC=$(curl -s -D - -o /dev/null -X POST "$W/files/attachments" -H "Authorization: $T" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META" | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r')
+# finish the upload: expect 204
+curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "$LOC" -H "Authorization: $T" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary hello
+# download without the token: expect 401, with the token: expect 200
+curl -s -o /dev/null -w '%{http_code}\n' "$W/files/attachments/merge-check.txt"
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: $T" "$W/files/attachments/merge-check.txt"
+# the old public value must be rejected: expect 401
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Basic dGVzdDp0ZXN0' "$W/files/attachments/merge-check.txt"
+```
+
+The cutover does not pause the Durable Object expiry clock. An upload that a client cannot finish (for example a client still on the old token) is cleaned up when its saved state expires, and that client must restart it.
 
 ## Rollback
 
@@ -78,7 +120,9 @@ There is one shared token for every route. Anyone who holds it can upload, resum
 
 Download requests need the `Authorization` header as well. Clients that cannot send custom headers on downloads (plain links, video tags, and any updater download that only takes a URL, such as the ZIP and manifest downloads of CapacitorUpdater) will get 401 after this change. Check how your clients fetch files before you deploy, and add header support or a signed URL layer in front of the Worker first. This repository does not provide signed URLs.
 
-Known consumers, checked on 2026-12-16: a search of every repository in the Cap-go GitHub organization (`gh search code --owner Cap-go` for `hono-r2-tus-uploader`, `tus-uploader`, `workers.dev/upload`, `ATTACHMENT_UPLOAD_HANDLER` and `AttachmentUploadHandler`) found no Capgo app, console, CLI or CapacitorUpdater code that downloads from this Worker. This Worker has no custom route, so it only answers on its `workers.dev` host. Capgo production uploads and CapacitorUpdater downloads go through the files Worker in `Cap-go/capgo.app` (`cloudflare_workers/files`), which has its own copy of the upload handler and its own auth, not through this Worker. The only hits for this repository's name are this repository and internal notes. The search covers code in GitHub only; it does not see clients outside the organization, so check the Worker's request logs for GET traffic before the cutover.
+Download responses carry CORS headers: `downloadCors` in `index.ts` sets `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers` on every GET response, including cache hits and errors. Browser clients such as the demo fetch files cross-origin with the `Authorization` header, and need these headers to read the response. This does not open downloads: GET still requires the `Authorization` header to match `AUTH_TOKEN`, and without it the response is 401 with no file content.
+
+Known consumers, checked on 2026-12-16: a search of every repository in the Cap-go GitHub organization (`gh search code --owner Cap-go` for `hono-r2-tus-uploader`, `tus-uploader`, `workers.dev/upload`, `ATTACHMENT_UPLOAD_HANDLER` and `AttachmentUploadHandler`) found no Capgo app, console, CLI or CapacitorUpdater code that downloads from this Worker. This Worker has no custom route, so it only answers on its `workers.dev` host. Capgo production uploads and CapacitorUpdater downloads go through the files Worker in `Cap-go/capgo.app` (`cloudflare_workers/files`), which has its own copy of the upload handler and its own auth, not through this Worker. The only hits for this repository's name are this repository and internal notes. The search covers code in GitHub only; it does not see clients outside the organization, so check the Worker's request logs for GET traffic before the cutover. Those logs were not read for this change (no Cloudflare access from where it was prepared): an operator with access must look at GET requests on the Worker (dashboard Observability, or `bunx wrangler tail --method GET`) for callers without the header before step 3 of the secret-first order.
 
 # License
 
