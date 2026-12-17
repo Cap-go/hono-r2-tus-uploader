@@ -24,6 +24,7 @@ enabled = true
 [dev]
 port = 8081
 
-[vars]
-# This is used in the demo to authenticate the requests
-AUTH_TOKEN = "Basic dGVzdDp0ZXN0"
+# AUTH_TOKEN is a secret, never commit it here.
+# Production: bunx wrangler secret put AUTH_TOKEN
+# Local dev: put AUTH_TOKEN=... in .dev.vars (git ignored)
+# Requests are rejected when AUTH_TOKEN is not set.

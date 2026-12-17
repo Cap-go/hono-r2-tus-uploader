@@ -5,6 +5,7 @@ import { parseUploadMetadata } from './tus/parse.ts'
 import { buildForwardUploadUrl, fetchUploadHandlerWithRetry } from './tus/doForward.ts'
 import { DEFAULT_RETRY_PARAMS, RetryBucket } from './tus/retry.ts'
 import { MAX_UPLOAD_LENGTH_BYTES, TUS_VERSION, X_CHECKSUM_SHA256 } from './tus/uploadHandler.ts'
+import { isAuthorized } from './tus/auth.ts'
 import { ALLOWED_HEADERS, ALLOWED_METHODS, EXPOSED_HEADERS, isSafeAttachmentKey, toBase64 } from './tus/util.ts'
 import type { R2Bucket, R2Object, R2Range, DurableObjectNamespace } from '@cloudflare/workers-types'
 
@@ -18,7 +19,7 @@ app.options(`/files/${ATTACHMENT_PREFIX}`, optionsHandler)
 app.post(`/files/${ATTACHMENT_PREFIX}`, setKeyFromMetadata, uploadHandler)
 
 app.options(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, optionsHandler)
-app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, getHandler)
+app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, downloadCors, getHandler)
 app.patch(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, uploadHandler)
 
 app.all('*', (c) => {
@@ -26,12 +27,25 @@ app.all('*', (c) => {
   return c.json({ error: 'Not Found' }, 404)
 })
 
-async function checkAppAccess(c: Context) {
-  const authHeader = c.req.header('Authorization');
-  if (authHeader !== c.env.AUTH_TOKEN) {
-    throw new Error('Unauthorized');
-  }
+// Browser clients (such as the demo) fetch downloads cross-origin with the Authorization
+// header, so every GET response, including cache hits and errors, must carry CORS headers.
+async function downloadCors(c: Context, next: Next) {
+  await next()
+  const headers = new Headers(c.res.headers)
+  headers.set('Access-Control-Allow-Origin', '*')
+  headers.set('Access-Control-Expose-Headers', EXPOSED_HEADERS)
+  c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers })
+}
 
+async function checkAppAccess(c: Context) {
+  if (!isAuthorized(c.req.header('Authorization'), c.env?.AUTH_TOKEN)) {
+    throw new Error('Unauthorized')
+  }
+}
+
+function accessErrorResponse(c: Context, error: unknown): Response {
+  const message = (error as any)?.message || 'Unknown error'
+  return c.json({ error: message }, message === 'Unauthorized' ? 401 : 400)
 }
 
 function validateRequestId(requestId: string) {
@@ -48,15 +62,14 @@ async function getHandler(c: Context): Promise<Response> {
   }
 
   const requestId = c.get('fileId')
-  // TODO: check if the user is authorized to access this file for the demo purpose it's disabled
-  // try {
-  //   validateRequestId(requestId)
-  //   await checkAppAccess(c)
-  // }
-  // catch (error) {
-  //   console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
-  //   return c.json({ error: (error as any)?.message || 'Unknown error' }, 400)
-  // }
+  try {
+    validateRequestId(requestId)
+    await checkAppAccess(c)
+  }
+  catch (error) {
+    console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
+    return accessErrorResponse(c, error)
+  }
 
   const bucket: R2Bucket = c.env.ATTACHMENT_BUCKET
 
@@ -156,7 +169,7 @@ async function uploadHandler(c: Context): Promise<Response> {
   }
   catch (error) {
     console.log({ requestId: c.get('requestId'), context: 'checkAppAccess', error })
-    return c.json({ error: (error as any)?.message || 'Unknown error' }, 400)
+    return accessErrorResponse(c, error)
   }
   // make requestId  safe
   console.log('upload_bundle req', 'uploadHandler', requestId, c.req.method, c.req.url)
