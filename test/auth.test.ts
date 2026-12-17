@@ -33,6 +33,12 @@ describe('isAuthorized', () => {
     expect(isAuthorized('secret2', 'secret')).toBe(false)
   })
 
+  it('rejects a wrong token of the same length as the secret', () => {
+    expect(isAuthorized('secreT', 'secret')).toBe(false)
+    expect(isAuthorized('xxxxxx', 'secret')).toBe(false)
+    expect(isAuthorized('Bearer aaaa', 'Bearer aaab')).toBe(false)
+  })
+
   it('accepts the exact token', () => {
     expect(isAuthorized('secret', 'secret')).toBe(true)
   })
@@ -46,6 +52,14 @@ describe('worker auth', () => {
     expect(noHeader.status).toBe(401)
     const wrongHeader = await worker.fetch(new Request(url, { headers: { Authorization: 'nope' } }), env, ctx)
     expect(wrongHeader.status).toBe(401)
+    expect(calls).toEqual([])
+  })
+
+  it('rejects a GET with a same length wrong token and never touches the bucket', async () => {
+    const { bucket, calls } = fakeBucket()
+    const env = { ATTACHMENT_BUCKET: bucket, AUTH_TOKEN: 'secret' }
+    const res = await worker.fetch(new Request(url, { headers: { Authorization: 'secreT' } }), env, ctx)
+    expect(res.status).toBe(401)
     expect(calls).toEqual([])
   })
 

@@ -89,23 +89,34 @@ This Worker has no `[env]` sections, so it has one environment. If you add envir
 
 ```sh
 W=https://hono-r2-tus-uploader.<your-subdomain>.workers.dev
-T='<new AUTH_TOKEN value>'
+# type or paste the new token at the silent prompt: it is not echoed and never lands in shell history
+read -rs T; echo
+# hand the header to curl as a config on stdin (curl -K -), never as a command argument;
+# printf is a shell builtin, so the value does not show up in the process list either
+auth() { printf 'header = "Authorization: %s"
+' "$T"; }
 # fresh key under a reserved probe prefix, so the check never overwrites a real attachment
 KEY="cutover-check/$(openssl rand -hex 8).txt"
 META="filename $(printf %s "$KEY" | base64)"
 # create without the token: expect 401
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META"
+curl -s -o /dev/null -w '%{http_code}
+' -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META"
 # create with the token: expect 201, keep the Location
-LOC=$(curl -s -D - -o /dev/null -X POST "$W/files/attachments" -H "Authorization: $T" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META" | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r')
+LOC=$(auth | curl -K - -s -D - -o /dev/null -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META" | awk 'tolower($1)=="location:"{print $2}' | tr -d '')
 # finish the upload: expect 204
-curl -s -o /dev/null -w '%{http_code}\n' -X PATCH "$LOC" -H "Authorization: $T" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary hello
+auth | curl -K - -s -o /dev/null -w '%{http_code}
+' -X PATCH "$LOC" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary hello
 # download without the token: expect 401, with the token: expect 200
-curl -s -o /dev/null -w '%{http_code}\n' "$W/files/attachments/$KEY"
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: $T" "$W/files/attachments/$KEY"
+curl -s -o /dev/null -w '%{http_code}
+' "$W/files/attachments/$KEY"
+auth | curl -K - -s -o /dev/null -w '%{http_code}
+' "$W/files/attachments/$KEY"
 # the old public value must be rejected: expect 401
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Basic dGVzdDp0ZXN0' "$W/files/attachments/$KEY"
-# remove the probe object
+curl -s -o /dev/null -w '%{http_code}
+' -H 'Authorization: Basic dGVzdDp0ZXN0' "$W/files/attachments/$KEY"
+# remove the probe object, then drop the token from the shell
 bunx wrangler r2 object delete "attachments/$KEY" --remote
+unset T
 ```
 
 The cutover does not pause the Durable Object expiry clock. An upload that a client cannot finish (for example a client still on the old token) is cleaned up when its saved state expires, and that client must restart it.
