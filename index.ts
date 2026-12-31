@@ -14,8 +14,11 @@ export { AttachmentUploadHandler, UploadHandler } from './tus/uploadHandler.ts'
 
 const app = new Hono()
 
-app.options(`/files/${ATTACHMENT_PREFIX}`, optionsHandler)
-app.post(`/files/${ATTACHMENT_PREFIX}`, setKeyFromMetadata, uploadHandler)
+// Hono 5 matches trailing slashes strictly, so register both forms of the creation URL
+const CREATE_PATHS = [`/files/${ATTACHMENT_PREFIX}`, `/files/${ATTACHMENT_PREFIX}/`]
+
+app.on('OPTIONS', CREATE_PATHS, optionsHandler)
+app.on('POST', CREATE_PATHS, setKeyFromMetadata, uploadHandler)
 
 app.options(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, optionsHandler)
 app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, getHandler)

@@ -123,8 +123,10 @@ export class UploadHandler {
     this.retryBucket = new RetryBucket(bucket, DEFAULT_RETRY_PARAMS)
     this.router = new Hono()
     this.router.use('*', logger())
-    this.router.options('/files/:bucket', optionsHandler)
-    this.router.post('/files/:bucket', this.exclusive(this.create))
+    // Hono 5 matches trailing slashes strictly, so register both forms of the creation URL
+    const createPaths = ['/files/:bucket', '/files/:bucket/']
+    this.router.on('OPTIONS', createPaths, optionsHandler)
+    this.router.on('POST', createPaths, this.exclusive(this.create))
     this.router.options('/files/:bucket/:id{.+}', optionsHandler)
     this.router.patch('/files/:bucket/:id{.+}', this.exclusive(this.patch))
     this.router.get('/files/:bucket/:id{.+}', this.exclusive(this.head))
