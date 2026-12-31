@@ -1,3 +1,8 @@
+/* Keep the hidden attribute winning over Bootstrap's display rules (for example on .btn). */
+[hidden] {
+  display: none !important;
+}
+
 body {
   padding-top: 40px;
 }
