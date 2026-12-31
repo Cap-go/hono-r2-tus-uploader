@@ -16,20 +16,20 @@ export { AttachmentUploadHandler, UploadHandler } from './tus/uploadHandler.ts'
 const app = new Hono()
 
 app.options(`/files/${ATTACHMENT_PREFIX}`, optionsHandler)
-app.post(`/files/${ATTACHMENT_PREFIX}`, setKeyFromMetadata, uploadHandler)
+app.post(`/files/${ATTACHMENT_PREFIX}`, corsHeaders, setKeyFromMetadata, uploadHandler)
 
 app.options(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, optionsHandler)
-app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, downloadCors, getHandler)
-app.patch(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, uploadHandler)
+app.get(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, corsHeaders, getHandler)
+app.patch(`/files/${ATTACHMENT_PREFIX}/:id{.+}`, setKeyFromIdParam, corsHeaders, uploadHandler)
 
 app.all('*', (c) => {
   console.log('all upload_bundle', c.req.url)
   return c.json({ error: 'Not Found' }, 404)
 })
 
-// Browser clients (such as the demo) fetch downloads cross-origin with the Authorization
-// header, so every GET response, including cache hits and errors, must carry CORS headers.
-async function downloadCors(c: Context, next: Next) {
+// Browser clients (such as the demo) upload and download cross-origin with the Authorization
+// header, so every response, including cache hits and errors, must carry CORS headers.
+async function corsHeaders(c: Context, next: Next) {
   await next()
   const headers = new Headers(c.res.headers)
   headers.set('Access-Control-Allow-Origin', '*')

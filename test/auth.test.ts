@@ -24,9 +24,11 @@ function fakeUploadHandler() {
       get: (key: string) => ({
         fetch: async (request: Request) => {
           calls.push({ key, method: request.method })
-          return request.method === 'HEAD'
-            ? new Response(null, { status: 200, headers: { 'Upload-Offset': '42' } })
-            : new Response(null, { status: 201, headers: { Location: url } })
+          if (request.method === 'HEAD')
+            return new Response(null, { status: 200, headers: { 'Upload-Offset': '42' } })
+          if (request.method === 'PATCH')
+            return new Response(null, { status: 204, headers: { 'Upload-Offset': '5' } })
+          return new Response(null, { status: 201, headers: { Location: url } })
         },
       }),
     },
@@ -118,7 +120,14 @@ describe('worker auth', () => {
 })
 
 describe('worker auth for forwarded TUS requests', () => {
-  const requests = [
+  const requests: {
+    method: string
+    target: string
+    headers: Record<string, string>
+    body?: string
+    okStatus: number
+    okHeader: [string, string]
+  }[] = [
     {
       method: 'HEAD',
       target: url,
@@ -137,11 +146,24 @@ describe('worker auth for forwarded TUS requests', () => {
       okStatus: 201,
       okHeader: ['Location', url],
     },
-  ] as const
+    {
+      method: 'PATCH',
+      target: url,
+      headers: {
+        'Tus-Resumable': '1.0.0',
+        'Upload-Offset': '0',
+        'Content-Type': 'application/offset+octet-stream',
+      },
+      body: 'hello',
+      okStatus: 204,
+      okHeader: ['Upload-Offset', '5'],
+    },
+  ]
 
-  for (const { method, target, headers, okStatus, okHeader } of requests) {
+  for (const { method, target, headers, body, okStatus, okHeader } of requests) {
     const send = (namespace: unknown, authToken?: string, authorization?: string) => worker.fetch(new Request(target, {
       method,
+      body,
       headers: authorization == null ? headers : { ...headers, Authorization: authorization },
     }), { ATTACHMENT_UPLOAD_HANDLER: namespace, AUTH_TOKEN: authToken }, ctx)
 
@@ -171,6 +193,14 @@ describe('worker auth for forwarded TUS requests', () => {
       expect(res.status).toBe(okStatus)
       expect(res.headers.get(okHeader[0])).toBe(okHeader[1])
       expect(calls).toEqual([{ key: 'some/file.bin', method }])
+    })
+
+    it(`adds CORS headers to ${method} responses, including 401`, async () => {
+      const { namespace } = fakeUploadHandler()
+      for (const res of [await send(namespace, 'secret'), await send(namespace, 'secret', 'secret')]) {
+        expect(res.headers.get('access-control-allow-origin')).toBe('*')
+        expect(res.headers.get('access-control-expose-headers')).toContain('Upload-Offset')
+      }
     })
   }
 })

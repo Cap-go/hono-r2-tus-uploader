@@ -85,12 +85,16 @@ This Worker has no `[env]` sections, so it has one environment. If you add envir
    - If you cannot do this step, do not deploy.
 4. Check: `bunx wrangler secret list` shows `AUTH_TOKEN`, and the dashboard no longer lists it as a plaintext variable.
 5. Deploy this version: `bunx wrangler deploy`. Secrets survive deploys, so there is no 401 window for clients that hold the new token.
-6. Verify:
+6. Verify. First run this line on its own, then type or paste the new token at the silent prompt and press Enter. The token is not echoed and never lands in shell history:
+
+```sh
+read -rs T; echo
+```
+
+Only after the token is entered, paste the checks into the same shell. Keep the two steps separate: in a shell without bracketed paste (such as the macOS bash 3.2), `read` would take the next pasted line as the token.
 
 ```sh
 W=https://hono-r2-tus-uploader.<your-subdomain>.workers.dev
-# type or paste the new token at the silent prompt: it is not echoed and never lands in shell history
-read -rs T; echo
 # hand the header to curl as a config on stdin (curl -K -), never as a command argument;
 # printf is a shell builtin, so the value does not show up in the process list either
 auth() { printf 'header = "Authorization: %s"
