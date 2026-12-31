@@ -21,22 +21,25 @@ function createUploadHandler() {
   return new UploadHandler(state, { ATTACHMENT_BUCKET: {} as any, AUTH_TOKEN })
 }
 
-function createEnv() {
+function createEnv(onHandlerAccess: () => void = () => {}) {
   const handler = createUploadHandler()
   return {
     AUTH_TOKEN,
     ATTACHMENT_UPLOAD_HANDLER: {
       idFromName: (name: string) => name,
-      get: () => handler,
+      get: () => {
+        onHandlerAccess()
+        return handler
+      },
     },
   }
 }
 
-function createUploadRequest(path: string) {
+function createUploadRequest(path: string, token: string | null = AUTH_TOKEN) {
   return new Request(`http://localhost${path}`, {
     method: 'POST',
     headers: {
-      'Authorization': AUTH_TOKEN,
+      ...(token == null ? {} : { Authorization: token }),
       'Tus-Resumable': '1.0.0',
       'Upload-Length': '10',
       'Upload-Metadata': `filename ${btoa(FILE_KEY)}`,
@@ -62,6 +65,18 @@ for (const path of ['/files/attachments', '/files/attachments/']) {
       expect(head.headers.get('Upload-Offset')).toBe('0')
       expect(head.headers.get('Upload-Length')).toBe('10')
     })
+
+    for (const [label, token] of [['missing', null], ['wrong', 'wrong-token']] as const) {
+      it(`rejects POST with a ${label} token before reaching the durable object`, async () => {
+        let handlerAccesses = 0
+        const env = createEnv(() => { handlerAccesses++ })
+        const response = await worker.fetch(createUploadRequest(path, token), env)
+
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'Unauthorized' })
+        expect(handlerAccesses).toBe(0)
+      })
+    }
 
     it('answers OPTIONS in the worker', async () => {
       const response = await worker.fetch(new Request(`http://localhost${path}`, { method: 'OPTIONS' }), createEnv())
