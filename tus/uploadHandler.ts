@@ -123,8 +123,10 @@ export class UploadHandler {
     this.retryBucket = new RetryBucket(bucket, DEFAULT_RETRY_PARAMS)
     this.router = new Hono()
     this.router.use('*', logger())
-    this.router.options('/files/:bucket', optionsHandler)
-    this.router.post('/files/:bucket', this.exclusive(this.create))
+    // Hono 5 matches trailing slashes strictly, so register both forms of the creation URL
+    const createPaths = ['/files/:bucket', '/files/:bucket/']
+    this.router.on('OPTIONS', createPaths, optionsHandler)
+    this.router.on('POST', createPaths, this.exclusive(this.create))
     this.router.options('/files/:bucket/:id{.+}', optionsHandler)
     this.router.patch('/files/:bucket/:id{.+}', this.exclusive(this.patch))
     this.router.get('/files/:bucket/:id{.+}', this.exclusive(this.head))
@@ -264,6 +266,10 @@ export class UploadHandler {
   async head(c: Context): Promise<Response> {
     console.log('in DO', 'head detected')
     const r2Key = c.req.param('id')
+    if (r2Key == null) {
+      console.log('in DO', 'upload_bundle', 'r2Key is null')
+      return c.text('Not Found', 404)
+    }
 
     let offset: number | undefined = await this.state.storage.get(UPLOAD_OFFSET_KEY)
     let uploadLength: number | undefined
@@ -304,6 +310,10 @@ export class UploadHandler {
   // append to the upload at the current upload offset
   async patch(c: Context): Promise<Response> {
     const r2Key = c.req.param('id')
+    if (r2Key == null) {
+      console.log('in DO', 'upload_bundle', 'r2Key is null')
+      return c.text('Not Found', 404)
+    }
     console.log('in DO', 'patch', r2Key)
 
     let uploadOffset: number | undefined = await this.state.storage.get(UPLOAD_OFFSET_KEY)
