@@ -15,6 +15,24 @@ function fakeBucket() {
   }
 }
 
+function fakeUploadHandler() {
+  const calls: { key: string, method: string }[] = []
+  return {
+    calls,
+    namespace: {
+      idFromName: (key: string) => key,
+      get: (key: string) => ({
+        fetch: async (request: Request) => {
+          calls.push({ key, method: request.method })
+          return request.method === 'HEAD'
+            ? new Response(null, { status: 200, headers: { 'Upload-Offset': '42' } })
+            : new Response(null, { status: 201, headers: { Location: url } })
+        },
+      }),
+    },
+  }
+}
+
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as any
 const url = 'http://localhost/files/attachments/some/file.bin'
 
@@ -97,4 +115,62 @@ describe('worker auth', () => {
     const missing = await worker.fetch(new Request(url, { headers: { Authorization: 'secret' } }), { ATTACHMENT_BUCKET: bucket, AUTH_TOKEN: 'secret' }, ctx)
     expect(missing.headers.get('access-control-allow-origin')).toBe('*')
   })
+})
+
+describe('worker auth for forwarded TUS requests', () => {
+  const requests = [
+    {
+      method: 'HEAD',
+      target: url,
+      headers: { 'Tus-Resumable': '1.0.0' },
+      okStatus: 200,
+      okHeader: ['Upload-Offset', '42'],
+    },
+    {
+      method: 'POST',
+      target: 'http://localhost/files/attachments',
+      headers: {
+        'Tus-Resumable': '1.0.0',
+        'Upload-Length': '5',
+        'Upload-Metadata': `filename ${btoa('some/file.bin')}`,
+      },
+      okStatus: 201,
+      okHeader: ['Location', url],
+    },
+  ] as const
+
+  for (const { method, target, headers, okStatus, okHeader } of requests) {
+    const send = (namespace: unknown, authToken?: string, authorization?: string) => worker.fetch(new Request(target, {
+      method,
+      headers: authorization == null ? headers : { ...headers, Authorization: authorization },
+    }), { ATTACHMENT_UPLOAD_HANDLER: namespace, AUTH_TOKEN: authToken }, ctx)
+
+    it(`rejects ${method} without a token`, async () => {
+      const { namespace, calls } = fakeUploadHandler()
+      expect((await send(namespace, 'secret')).status).toBe(401)
+      expect(calls).toEqual([])
+    })
+
+    it(`rejects ${method} with a wrong token`, async () => {
+      const { namespace, calls } = fakeUploadHandler()
+      expect((await send(namespace, 'secret', 'nope')).status).toBe(401)
+      expect((await send(namespace, 'secret', 'secreT')).status).toBe(401)
+      expect(calls).toEqual([])
+    })
+
+    it(`rejects ${method} when AUTH_TOKEN is not configured`, async () => {
+      const { namespace, calls } = fakeUploadHandler()
+      expect((await send(namespace)).status).toBe(401)
+      expect((await send(namespace, undefined, 'anything')).status).toBe(401)
+      expect(calls).toEqual([])
+    })
+
+    it(`forwards an authorized ${method} to the upload handler`, async () => {
+      const { namespace, calls } = fakeUploadHandler()
+      const res = await send(namespace, 'secret', 'secret')
+      expect(res.status).toBe(okStatus)
+      expect(res.headers.get(okHeader[0])).toBe(okHeader[1])
+      expect(calls).toEqual([{ key: 'some/file.bin', method }])
+    })
+  }
 })

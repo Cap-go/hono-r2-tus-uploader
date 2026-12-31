@@ -102,7 +102,7 @@ META="filename $(printf %s "$KEY" | base64)"
 curl -s -o /dev/null -w '%{http_code}
 ' -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META"
 # create with the token: expect 201, keep the Location
-LOC=$(auth | curl -K - -s -D - -o /dev/null -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META" | awk 'tolower($1)=="location:"{print $2}' | tr -d '')
+LOC=$(auth | curl -K - -s -D - -o /dev/null -X POST "$W/files/attachments" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Length: 5' -H "Upload-Metadata: $META" | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r')
 # finish the upload: expect 204
 auth | curl -K - -s -o /dev/null -w '%{http_code}
 ' -X PATCH "$LOC" -H 'Tus-Resumable: 1.0.0' -H 'Upload-Offset: 0' -H 'Content-Type: application/offset+octet-stream' --data-binary hello
